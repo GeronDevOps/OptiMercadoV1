@@ -1,0 +1,165 @@
+import { readFile } from 'node:fs/promises'
+import ExcelJS from 'exceljs'
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { readTransfer } from '../src/lib/export/json'
+
+let faults: string[]
+test.beforeEach(({ page }) => {
+  faults = []
+  page.on('pageerror', error => faults.push(error.message))
+  page.on('response', response => { if (response.status() >= 400) faults.push(response.status() + ' ' + response.url()) })
+  page.on('console', message => { if (message.type() === 'error') faults.push(message.text()) })
+})
+test.afterEach(() => expect(faults).toEqual([]))
+
+const capture = async (page: Page, path: string, fullPage = true) => {
+  if (process.env.OPTIMERCADO_CAPTURAS === '1') await page.screenshot({ path: `docs/capturas/${path}.png`, fullPage, animations: 'disabled' })
+}
+
+test('dashboard calculado, cambio de producto e instancia comercial', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Panel de operaciones' })).toBeVisible()
+  await expect(page.getByText('$102.250', { exact: true })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Utilización real por proveedor' }).getByRole('row', { name: /Agro Sopó/ })).toContainText('120')
+  await expect(page.getByText('15 kg', { exact: true }).first()).toBeVisible()
+  await capture(page, 'panel')
+  await page.getByLabel('Producto para distribuir').selectOption('tomate')
+  await expect(page.getByText('$102.250', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Resolver escenario' }).click()
+  await expect(page.getByRole('heading', { name: 'Costo optimizado' })).toBeVisible()
+  await page.getByRole('button', { name: 'Abrir modelo PL' }).click()
+  await expect(page.getByRole('heading', { name: 'Plan semanal de compras' })).toBeVisible()
+  await expect(page.getByLabel('Máximo (kg), producto 1')).toHaveValue('300')
+})
+
+test('PL en worker, tableaus reversibles y restricción infactible', async ({ page }) => {
+  await page.goto('/#simplex')
+  await page.getByLabel('Lado derecho R1').fill('350')
+  await page.getByRole('button', { name: 'Resolver paso a paso' }).click()
+  await expect(page.getByText('Z = 900.000')).toBeVisible()
+  const table = page.getByRole('table', { name: 'Tabla simplex' })
+  const initial = await table.innerText()
+  await page.getByRole('button', { name: 'Siguiente' }).click()
+  await expect(page.getByText('Operaciones de Gauss-Jordan')).toBeVisible()
+  await page.getByRole('button', { name: 'Anterior' }).click()
+  await expect(table).toHaveText(initial, { useInnerText: true })
+  await page.getByRole('button', { name: 'Final', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Sensibilidad de la base óptima' })).toBeVisible()
+  await capture(page, 'simplex')
+  await page.getByLabel('Lado derecho R1').fill('-1')
+  await expect(page.getByText('Z = 900.000')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Resolver todo' }).click()
+  await expect(page.getByText('Infactible', { exact: true })).toBeVisible()
+  await expect(page.getByText(/Suma mínima de artificiales/)).toBeVisible()
+})
+
+test('transporte desbalanceado con rutas reales, ficticias y edición', async ({ page }) => {
+  await page.goto('/#transporte')
+  await page.getByLabel('Demanda destino 2').fill('140')
+  await page.getByRole('button', { name: 'Resolver transporte' }).click()
+  await expect(page.getByText(/Origen ficticio · demanda no atendida/)).toBeVisible()
+  const routes = page.getByRole('table', { name: 'Rutas positivas' })
+  await expect(routes.getByText('Faltante', { exact: true })).toBeVisible()
+  const graph = page.getByRole('region', { name: 'Grafo de transporte' })
+  await expect(graph.locator('.react-flow__edge').first()).toBeVisible()
+  const node = graph.locator('.react-flow__node').first()
+  const before = await node.getAttribute('style')
+  const bounds = await node.boundingBox()
+  expect(bounds).toBeTruthy()
+  await node.scrollIntoViewIfNeeded()
+  const box = (await node.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 35, box.y + box.height / 2 + 12, { steps: 8 })
+  await page.mouse.up()
+  await expect(node).not.toHaveAttribute('style', before ?? '')
+  await page.getByLabel('Animar rutas').check()
+  await expect(graph.locator('.react-flow__edge.animated').first()).toBeVisible()
+  await page.getByLabel('Animar rutas').uncheck()
+  await capture(page, 'transporte')
+  await page.getByLabel('Demanda destino 2').fill('120')
+  await expect(graph).toHaveCount(0)
+  await page.getByRole('button', { name: 'Resolver transporte' }).click()
+  await expect(page.getByText('Oferta y demanda balanceadas.')).toBeVisible()
+  await expect(routes.getByText('Faltante', { exact: true })).toHaveCount(0)
+})
+
+test('CRUD persiste y la importación exige validación y confirmación', async ({ page }) => {
+  await page.goto('/#catalogo')
+  await page.getByRole('button', { name: 'Proveedores', exact: true }).click()
+  await page.getByRole('button', { name: 'Añadir registro' }).click()
+  await page.getByLabel('Nombre de proveedor').fill('Cultivos de Facatativá')
+  await page.getByLabel('Distancia informativa (km)').fill('42')
+  await page.getByRole('button', { name: 'Guardar registro' }).click()
+  await expect(page.getByText('Cultivos de Facatativá', { exact: true })).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: 'Proveedores', exact: true }).click()
+  await expect(page.getByText('Cultivos de Facatativá', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Escenarios', exact: true }).click()
+  await page.getByLabel('Archivo JSON').setInputFiles({ name: 'roto.json', mimeType: 'application/json', buffer: Buffer.from('{roto') })
+  await expect(page.getByRole('alert')).toContainText('JSON válido')
+  const downloaded = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Descargar escenario JSON' }).click()
+  const copy = readTransfer(await readFile((await (await downloaded).path())!, 'utf8'))
+  expect(copy.kind).toBe('scenario')
+  if (copy.kind !== 'scenario') return
+  expect(copy.data.suppliers.some(row => row.name === 'Cultivos de Facatativá')).toBe(true)
+  await page.getByLabel('Archivo JSON').setInputFiles({
+    name: 'valido.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...copy, data: { ...copy.data, name: 'Escenario importado' } })),
+  })
+  await expect(page.getByRole('button', { name: 'Confirmar importación' })).toBeVisible()
+  await expect(page.getByLabel('Nombre del escenario')).not.toHaveValue('Escenario importado')
+  await page.getByRole('button', { name: 'Confirmar importación' }).click()
+  await expect(page.getByText(/Escenario importado/)).toBeVisible()
+})
+
+test('descarga PDF multipágina, XLSX reabierto, CSV y JSON', async ({ page }, info) => {
+  await page.goto('/#transporte')
+  await page.getByRole('button', { name: 'Resolver transporte' }).click()
+  const getDownload = async (extension: string) => {
+    const pending = page.waitForEvent('download')
+    await page.getByRole('button', { name: `Descargar ${extension}` }).click()
+    const download = await pending
+    expect(download.suggestedFilename()).toMatch(new RegExp(`\\.${extension.toLowerCase()}$`))
+    const path = info.outputPath(`optimercado.${extension.toLowerCase()}`)
+    await download.saveAs(path)
+    return readFile(path)
+  }
+  const pdf = await getDownload('PDF')
+  expect(pdf.subarray(0, 5).toString()).toBe('%PDF-')
+  expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)?.length).toBeGreaterThan(1)
+  const binary = await getDownload('XLSX')
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(Uint8Array.from(binary).buffer)
+  expect(book.worksheets.map(sheet => sheet.name)).toEqual(['Entradas', 'Resultados', 'Iteraciones', 'Comparación'])
+  expect(book.getWorksheet('Resultados')?.getCell('B6').value).toBe(72000)
+  const csv = await getDownload('CSV')
+  expect(csv.toString('utf8')).toContain('Asignaciones positivas')
+  const json = await getDownload('JSON')
+  const transfer = readTransfer(json.toString('utf8'))
+  expect(transfer.kind).toBe('transport')
+})
+
+test('vista móvil 390 px, modo oscuro persistente y navegación con teclado', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Saltar al contenido' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('main')).toBeFocused()
+  await page.getByRole('button', { name: 'Modo oscuro' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.getByRole('heading', { name: 'Costo optimizado' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await capture(page, 'movil-oscuro', false)
+  const theory = page.getByRole('link', { name: 'Guía de métodos' })
+  await theory.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Guía de métodos' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})

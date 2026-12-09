@@ -1,0 +1,49 @@
+{
+  "name": "optimercado",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12",
+    "exceljs": "^4.4",
+    "framer-motion": "^12",
+    "jspdf": "^4",
+    "jspdf-autotable": "^5",
+    "katex": "^0.16",
+    "react": "^19",
+    "react-dom": "^19",
+    "recharts": "^3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9",
+    "@playwright/test": "^1.56",
+    "@tailwindcss/vite": "^4",
+    "@testing-library/jest-dom": "^6",
+    "@testing-library/react": "^16",
+    "@testing-library/user-event": "^14",
+    "@types/katex": "^0.16",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "eslint": "^9",
+    "eslint-plugin-react-hooks": "^5.2",
+    "globals": "^16",
+    "jsdom": "^27",
+    "tailwindcss": "^4",
+    "typescript": "~5.9",
+    "typescript-eslint": "^8",
+    "vite": "~7.3.0",
+    "vitest": "^4"
+  }
+}
